@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161f">
+<title>Видеонарезка с рекламными вставками</title>
+<style>
+  :root {
+    --bg: #14161f;
+    --surface: #1d2030;
+    --line: #2d3248;
+    --text: #eceef6;
+    --muted: #98a0bd;
+    --accent: #7cc4ff;
+    --accent-ink: #08131f;
+    --ok: #8de0a8;
+    --err: #ff8f9c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    display: flex;
+    justify-content: center;
+  }
+  main { width: 100%; max-width: 520px; }
+  h1 { font-size: 1.6rem; margin: 8px 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 20px;
+  }
+  .drop {
+    display: block;
+    border: 2px dashed var(--line);
+    border-radius: 12px;
+    padding: 34px 16px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); color: var(--text); }
+  .drop strong { display: block; color: var(--text); font-size: 1.05rem; margin-bottom: 4px; }
+  input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .file { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .file .name { overflow-wrap: anywhere; font-weight: 600; }
+  .file .size { color: var(--muted); white-space: nowrap; }
+  button {
+    font: inherit; font-weight: 600;
+    width: 100%;
+    padding: 14px 18px;
+    border-radius: 12px;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    cursor: pointer;
+  }
+  button:focus-visible, .drop:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); margin-top: 10px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .bar { height: 10px; background: var(--bg); border-radius: 99px; overflow: hidden; margin: 6px 0 10px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s; }
+  .status { color: var(--muted); font-size: .95rem; }
+  .pct { font-weight: 700; font-size: 1.4rem; }
+  .ok { color: var(--ok); font-weight: 600; margin: 0 0 14px; }
+  .err { color: var(--err); margin: 12px 0 0; }
+  .fflog {
+    margin-top: 12px;
+    background: #0e1017;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .78rem;
+    line-height: 1.4;
+    color: #d7def5;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .note { color: var(--muted); font-size: .85rem; margin-top: 18px; }
+  [hidden] { display: none !important; }
+
+  .settings { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:16px 0; }
+  .settings label, .banner-row label { display:block; font-size:.9rem; color:var(--muted); }
+  input[type=number], select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:10px; margin-top:5px; }
+  .banner-row { border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; }
+  .banner-row input[type=file] { position:static; opacity:1; width:auto; margin-top:8px; }
+  .banner-row button, .clip button { width:auto; padding:9px 12px; margin-top:8px; }
+  .timeline { position:relative; height:44px; background:var(--bg); border-radius:10px; margin:12px 0; overflow:hidden; border:1px solid var(--line); }
+  .marker { position:absolute; top:0; bottom:0; width:4px; background:#ffbd69; }
+  .clip { border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
+  .clip a { color:var(--accent); }
+  .small { font-size:.85rem; color:var(--muted); }
+  .file-status { color:var(--ok); font-size:.85rem; margin-top:6px; font-weight:500; }
+  .preview { max-width:100%; max-height:220px; border-radius:10px; margin-top:8px; }
+  .inline { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .inline input[type=checkbox] { position:static; opacity:1; width:auto; }
+  @media(max-width:480px){ .settings {grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<main>
+  <h1>Видеонарезка с рекламой</h1>
+  <p class="small">Версия 5 · FFmpeg 0.12</p>
+  <p class="sub">Нарезка видео на фрагменты и рекламные вставки прямо в браузере.</p>
+  <section class="panel" id="pick">
+    <label class="drop" id="drop"><strong>Выбрать исходное видео</strong>Форматы: MP4, MOV, MKV, WebM, AVI и другие<input type="file" id="file" accept="video/*,.mkv,.mov,.mp4,.m4v,.webm,.avi,.ts"></label>
+    <p class="err" id="pickErr" hidden></p>
+  </section>
+  <section class="panel" id="editor" hidden>
+    <div class="file"><span class="name" id="fname"></span><span class="size" id="fsize"></span></div>
+    <div class="small" id="durationInfo">Длительность: определяется после выбора видео</div>
+    <div class="settings">
+      <label>Длительность фрагмента (сек.)<input id="segment" type="number" min="1" value="120"></label>
+      <label>Длительность рекламной вставки (сек.)<input id="adDuration" type="number" min="1" value="10"></label>
+      <label>Громкость рекламного видео (%)<input id="adVolume" type="number" min="0" max="200" value="100"></label>
+      <label>Режим вставки<select id="adMode"><option value="full">Полноэкранная рекламная пауза</option><option value="overlay">Баннер поверх основного видео</option></select></label>
+    </div>
+    <div class="inline"><label><input id="muteAds" type="checkbox"> Отключить звук рекламы</label></div>
+    <h3>Рекламные вставки</h3>
+    <p class="small">Время указано от начала каждого фрагмента. Вставки за пределами короткого фрагмента пропускаются.</p>
+    <p class="small">Баннеры можно добавлять сразу, даже до выбора основного видео. Для каждого баннера задаются своё время и файл.</p>
+    <div id="ads"></div>
+    <button class="ghost" id="addAd">＋ Добавить баннер</button>
+    <h3>Шкала фрагмента</h3>
+    <div class="timeline" id="timeline"></div>
+    <div class="small" id="timelineLabel"></div>
+    <button id="start" disabled>Сначала выберите исходное видео</button>
+    <button class="ghost" id="change">Выбрать другое видео</button>
+  </section>
+  <section class="panel" id="work" hidden>
+    <div class="pct" id="pct">0%</div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="barWrap"><i id="bar"></i></div>
+    <div class="status" id="status">Подготовка…</div>
+    <p class="err" id="workErr" hidden></p>
+    <pre class="fflog" id="fflog" hidden></pre>
+    <button class="ghost" id="retry" hidden>Вернуться к настройкам</button>
+  </section>
+  <section class="panel" id="done" hidden>
+    <p class="ok" id="doneText"></p>
+    <div id="clips"></div>
+    <button id="downloadZip">Скачать все фрагменты (ZIP)</button>
+    <button class="ghost" id="again">Новое видео</button>
+  </section>
+  <p class="note">Рекламные вставки требуют перекодирования, поэтому обработка может занять много времени и памяти. Исходный файл не изменяется. На телефонах большие видео могут не обработаться из-за ограничений браузера.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+(() => {
+  const $=id=>document.getElementById(id);
+  const panels=["pick","editor","work","done"];
+  const show=n=>panels.forEach(p=>($(p).hidden=p!==n));
+  const MAX=2*1024*1024*1024-1;
+  let file=null, ffmpeg=null, loaded=false, ads=[], adFiles=[], duration=0, outputs=[], running=false;
+  let execChain=Promise.resolve();
+  let ffLogs=[];
+  let probeLines=null;
+  let curStep="";
+  const step=s=>{curStep=s;};
+
+  const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+" ГБ":(b/1048576).toFixed(1)+" МБ";
+  const setProgress=p=>{p=Math.max(0,Math.min(100,Math.round(p)));$("pct").textContent=p+"%";$("bar").style.width=p+"%";$("barWrap").setAttribute("aria-valuenow",p);};
+  const status=t=>$("status").textContent=t;
+  const yieldTick=()=>new Promise(r=>setTimeout(r,30));
+
+  function pushLog(line){
+    if(!line)return;
+    const clean=String(line).trim();
+    if(!clean)return;
+    ffLogs.push(clean);
+    if(ffLogs.length>60)ffLogs=ffLogs.slice(-60);
+  }
+
+  function renderLogOnError(){
+    const el=$("fflog");
+    if(!ffLogs.length){
+      el.hidden=true;
+      el.textContent="";
+      return;
+    }
+    el.textContent=ffLogs.slice(-25).join(String.fromCharCode(10));
+    el.hidden=false;
+  }
+
+  function updateStartBtn(){
+    const btn=$("start");
+    if(running){
+      btn.disabled=true;
+      btn.textContent="Идёт обработка…";
+      return;
+    }
+    if(file){
+      btn.disabled=false;
+      btn.textContent="Начать обработку";
+    }else{
+      btn.disabled=true;
+      btn.textContent="Сначала выберите исходное видео";
+    }
+  }
+
+  function pick(f){
+    $("pickErr").hidden=true;
+    if(!f)return;
+    if(!(f.type.startsWith("video/")||/\.(mp4|mov|mkv|m4v|webm|avi|ts|flv|wmv|mpg|mpeg|3gp)$/i.test(f.name))){
+      $("pickErr").textContent="Выберите видеофайл.";
+      $("pickErr").hidden=false;
+      return;
+    }
+    if(f.size>MAX){
+      $("pickErr").textContent="Файл больше 2 ГБ. Браузерная обработка ограничена.";
+      $("pickErr").hidden=false;
+      return;
+    }
+    file=f;
+    $("fname").textContent=f.name;
+    $("fsize").textContent=fmtSize(f.size);
+    const v=document.createElement("video");
+    v.preload="metadata";
+    v.src=URL.createObjectURL(f);
+    v.onloadedmetadata=()=>{
+      duration=v.duration||0;
+      $("durationInfo").textContent="Длительность: "+duration.toFixed(1)+" сек.";
+      URL.revokeObjectURL(v.src);
+    };
+    if(!ads.length){
+      ads=[
+        {time:30,enabled:true,type:"image",key:false,similarity:.12,blend:.08},
+        {time:90,enabled:true,type:"image",key:false,similarity:.12,blend:.08}
+      ];
+      adFiles=[{},{}];
+    }
+    renderAds();
+    updateStartBtn();
+    show("editor");
+  }
+
+  $("file").addEventListener("change",e=>pick(e.target.files[0]));
+  const drop=$("drop");
+  ["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
+  ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
+  drop.addEventListener("drop",e=>pick(e.dataTransfer.files[0]));
+
+  function renderAds(){
+    const host=$("ads");
+    host.innerHTML="";
+    ads.forEach((a,i)=>{
+      adFiles[i]=adFiles[i]||{};
+      const curVisual=adFiles[i].visual;
+      const curAudio=adFiles[i].audio;
+      const row=document.createElement("div");
+      row.className="banner-row";
+      row.innerHTML=`<div class="inline"><strong>Баннер ${i+1}</strong><label class="inline"><input type="checkbox" data-field="enabled" ${a.enabled?"checked":""}>Включена</label><button class="ghost" data-remove>Удалить</button></div>
+      <div class="settings"><label>Момент вставки (сек.)<input type="number" min="0" data-field="time" value="${a.time}"></label><label>Тип рекламы<select data-field="type"><option value="image" ${a.type==="image"?"selected":""}>Изображение</option><option value="video" ${a.type==="video"?"selected":""}>Рекламное видео</option></select></label></div>
+      <label>Выбрать файл баннера (PNG/JPG/WEBP или MP4)<input type="file" data-file accept="image/png,image/jpeg,image/webp,video/mp4,video/*"></label>
+      <div class="file-status" data-info>${curVisual?`Выбран файл: ${curVisual.name} (${fmtSize(curVisual.size)})`:""}</div>
+      <label class="inline"><input type="checkbox" data-field="key" ${a.key?"checked":""}>Удалить зелёный фон (хромакей)</label>
+      <div class="settings"><label>Similarity<input type="number" step="0.01" min="0.01" max="1" data-field="similarity" value="${a.similarity}"></label><label>Edge softness / Blend<input type="number" step="0.01" min="0" max="1" data-field="blend" value="${a.blend}"></label></div>
+      <label>Отдельный звук для изображения (необязательно)<input type="file" data-audio accept="audio/*"></label>
+      <div class="file-status" data-audio-info>${curAudio?`Звук: ${curAudio.name} (${fmtSize(curAudio.size)})`:""}</div>`;
+
+      row.querySelectorAll("[data-field]").forEach(el=>{
+        const field=el.dataset.field;
+        el.addEventListener("change",()=>{
+          a[field]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
+          drawTimeline();
+        });
+      });
+
+      const infoEl=row.querySelector("[data-info]");
+      row.querySelector("[data-file]").addEventListener("change",e=>{
+        const f=e.target.files[0];
+        adFiles[i]=adFiles[i]||{};
+        adFiles[i].visual=f;
+        if(f){
+          a.type=f.type.startsWith("video/")?"video":"image";
+          row.querySelector('[data-field="type"]').value=a.type;
+          infoEl.textContent=`Выбран файл: ${f.name} (${fmtSize(f.size)})`;
+        }else{
+          infoEl.textContent="";
+        }
+      });
+
+      const audioInfoEl=row.querySelector("[data-audio-info]");
+      row.querySelector("[data-audio]").addEventListener("change",e=>{
+        const f=e.target.files[0];
+        adFiles[i]=adFiles[i]||{};
+        adFiles[i].audio=f;
+        audioInfoEl.textContent=f?`Звук: ${f.name} (${fmtSize(f.size)})`:"";
+      });
+
+      row.querySelector("[data-remove]").onclick=()=>{
+        ads.splice(i,1);
+        adFiles.splice(i,1);
+        renderAds();
+      };
+      host.appendChild(row);
+    });
+    drawTimeline();
+  }
+
+  function drawTimeline(){
+    const t=$("timeline");
+    t.innerHTML="";
+    const seg=Number($("segment").value)||120;
+    ads.forEach(a=>{
+      if(!a.enabled||a.time>=seg)return;
+      const m=document.createElement("div");
+      m.className="marker";
+      m.style.left=(a.time/seg*100)+"%";
+      m.title=a.time+" sec";
+      t.appendChild(m);
+    });
+    $("timelineLabel").textContent="Шкала: 0–"+seg+" сек. Жёлтые отметки — места рекламных вставок.";
+  }
+
+  $("addAd").onclick=()=>{
+    ads.push({time:Math.min(120,(Number($("segment").value)||120)-1),enabled:true,type:"image",key:false,similarity:.12,blend:.08});
+    adFiles.push({});
+    renderAds();
+  };
+  $("segment").oninput=drawTimeline;
+  $("adDuration").oninput=drawTimeline;
+  $("change").onclick=$("again").onclick=reset;
+  $("retry").onclick=()=>show("editor");
+
+  function reset(){
+    if(running)return;
+    file=null;
+    ads=[];
+    adFiles=[];
+    outputs=[];
+    duration=0;
+    $("file").value="";
+    $("durationInfo").textContent="Длительность: определяется после выбора видео";
+    updateStartBtn();
+    show("pick");
+  }
+
+  const FF_BASE="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd";
+  const CORE_BASE="https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd";
+  let SRC="source.mp4", mountedSrc=false;
+
+  async function fileExists(path){
+    try{
+      const i=path.lastIndexOf("/");
+      const dir=i>0?path.slice(0,i):"/";
+      const base=path.slice(i+1);
+      return (await ffmpeg.listDir(dir)).some(f=>f.name===base&&!f.isDir);
+    }catch(_){
+      return false;
+    }
+  }
+
+  async function safeUnlink(name){
+    try{
+      if(await fileExists(name))await ffmpeg.deleteFile(name);
+    }catch(_){}
+  }
+
+  async function blobURL(url,type){
+    const r=await fetch(url);
+    if(!r.ok)throw new Error("Не удалось загрузить компонент обработки ("+r.status+")");
+    return URL.createObjectURL(new Blob([await r.arrayBuffer()],{type}));
+  }
+
+  async function ensure(){
+    if(loaded&&ffmpeg)return;
+    status("Загрузка модуля обработки видео (один раз, ~30 МБ)…");
+    if(typeof FFmpegWASM==="undefined")throw Error("Не удалось загрузить библиотеку FFmpeg с CDN. Проверьте интернет-соединение.");
+    const workerURL=await blobURL(FF_BASE+"/814.ffmpeg.js","text/javascript");
+    const ESM_BASE=CORE_BASE.replace("/umd","/esm");
+    const attempts=[
+      async()=>({classWorkerURL:workerURL,coreURL:await blobURL(ESM_BASE+"/ffmpeg-core.js","text/javascript"),wasmURL:await blobURL(ESM_BASE+"/ffmpeg-core.wasm","application/wasm")}),
+      async()=>({classWorkerURL:workerURL,coreURL:ESM_BASE+"/ffmpeg-core.js",wasmURL:ESM_BASE+"/ffmpeg-core.wasm"}),
+      async()=>({classWorkerURL:workerURL,coreURL:await blobURL(CORE_BASE+"/ffmpeg-core.js","text/javascript"),wasmURL:await blobURL(CORE_BASE+"/ffmpeg-core.wasm","application/wasm")})
+    ];
+    let lastErr;
+    for(const make of attempts){
+      const f=new FFmpegWASM.FFmpeg();
+      try{
+        await f.load(await make());
+        f.on("log",({type,message})=>{
+          pushLog(`[${type}] ${message}`);
+          if(probeLines)probeLines.push(String(message));
+        });
+        ffmpeg=f;
+        loaded=true;
+        mountedSrc=false;
+        execChain=Promise.resolve();
+        return;
+      }catch(e){
+        lastErr=e;
+        try{f.terminate();}catch(_){}
+      }
+    }
+    throw new Error("Не удалось запустить обработчик видео. Проверьте интернет и отключите VPN/блокировщик рекламы. ("+(lastErr&&lastErr.message?lastErr.message:lastErr)+")");
+  }
+
+  // Подключает исходный файл без копирования в память (WORKERFS); если не выйдет — записывает копию.
+  async function putSource(){
+    if(mountedSrc){try{await ffmpeg.unmount("/in");}catch(_){}mountedSrc=false;}
+    try{
+      try{await ffmpeg.createDir("/in");}catch(_){}
+      await ffmpeg.mount("WORKERFS",{files:[file]},"/in");
+      mountedSrc=true;
+      SRC="/in/"+file.name;
+    }catch(_){
+      SRC="source.mp4";
+      await safeUnlink(SRC);
+      await ffmpeg.writeFile(SRC,new Uint8Array(await file.arrayBuffer()));
+    }
+  }
+
+  function explainError(e){
+    const raw=String(e?.message||e||"");
+    const bad=[...ffLogs].reverse().find(l=>/error|invalid|no such|unknown|unsupported|matches no|not found|could not|cannot/i.test(l)&&!/^\$ /.test(l)&&!/^ERR:/.test(l));
+    let msg="Ошибка"+(curStep?` на шаге «${curStep}»`:"")+": "+raw+".";
+    if(bad)msg+=" Причина от FFmpeg: "+bad.replace(/^\[[^\]]*\]\s*/,"")+".";
+    if(/memory|abort|out of|enlarge|alloc/i.test(raw+(bad||"")))msg+=" Не хватает памяти: попробуйте видео поменьше или закройте другие вкладки.";
+    return msg;
+  }
+
+  function ffExec(...args){
+    const task=execChain.then(async()=>{
+      await yieldTick();
+      pushLog("$ ffmpeg "+args.join(" "));
+      const code=await ffmpeg.exec(args);
+      if(code!==0)throw Error("FFmpeg завершился с ошибкой (код "+code+")");
+      await yieldTick();
+    });
+    execChain=task.catch(()=>{});
+    return task;
+  }
+
+  const VF="scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p";
+  const AF="aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo";
+  const ENC=["-c:v","libx264","-preset","ultrafast","-crf","23","-c:a","aac","-b:a","128k"];
+  const SILENCE=["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100"];
+  const clamp=(v,lo,hi,def)=>{v=Number(v);return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):def;};
+
+  // Читает параметры файла (длительность, наличие звука) без ошибок: декодирует 0.1 с в «null».
+  async function probe(name){
+    probeLines=[];
+    let text="";
+    try{ await ffExec("-i",name,"-t","0.1","-f","null","-"); }
+    finally{ text=probeLines.join("\n"); probeLines=null; }
+    const dm=text.match(/Duration:\s*(\d+):(\d+):(\d+\.?\d*)/);
+    return {
+      hasAudio:/Stream #\d+:\d+.*Audio:/.test(text),
+      duration:dm?(+dm[1])*3600+(+dm[2])*60+parseFloat(dm[3]):0,
+      copySafe:/Video: (h264|hevc|mpeg4)/.test(text)&&(!/Audio:/.test(text)||/Audio: (aac|mp3|ac3)/.test(text))
+    };
+  }
+
+  async function normalizeClip(inFile,outFile,targetDur){
+    step("подготовка основного видео");
+    const info=await probe(inFile);
+    if(info.hasAudio){
+      // звук оригинала сохраняется как есть (apad только дополняет тишиной до конца)
+      await ffExec("-i",inFile,"-t",String(targetDur),
+        "-filter_complex",`[0:v]${VF}[v];[0:a]${AF},apad[a]`,
+        "-map","[v]","-map","[a]",...ENC,outFile);
+    }else{
+      await ffExec("-i",inFile,...SILENCE,"-t",String(targetDur),
+        "-filter_complex",`[0:v]${VF}[v];[1:a]${AF}[a]`,
+        "-map","[v]","-map","[a]",...ENC,outFile);
+    }
+  }
+
+  // Для статичного баннера: при включённом хромакее делает PNG с прозрачностью.
+  async function prepBanner(visual,ad,tag){
+    const ext=(visual.name.split(".").pop()||"png").toLowerCase();
+    const bn=`banner_${tag}.${ext}`;
+    await ffmpeg.writeFile(bn,new Uint8Array(await visual.arrayBuffer()));
+    if(!ad.key)return bn;
+    step("удаление зелёного фона баннера");
+    const sim=clamp(ad.similarity,0.01,1,0.12), bl=clamp(ad.blend,0,1,0.08);
+    const keyed=`keyed_${tag}.png`;
+    await safeUnlink(keyed);
+    await ffExec("-i",bn,"-vf",`chromakey=color=0x00FF00:similarity=${sim}:blend=${bl},format=rgba`,"-frames:v","1",keyed);
+    await safeUnlink(bn);
+    if(!await fileExists(keyed))throw Error("Не удалось убрать зелёный фон баннера.");
+    return keyed;
+  }
+
+  // Возвращает реальную длительность готовой вставки (сек.)
+  async function buildAdMedia(ad,visual,audio,adLen,volume,mediaName,ci,ai){
+    const effVol=$("muteAds").checked?0:volume;
+    if(visual.type.startsWith("video/")){
+      step("подготовка рекламного видео");
+      const rawAd=`raw_ad_${ci}_${ai}.mp4`;
+      await ffmpeg.writeFile(rawAd,new Uint8Array(await visual.arrayBuffer()));
+      const info=await probe(rawAd);
+      const len=info.duration>0?Math.min(adLen,info.duration):adLen;
+      if(info.hasAudio){
+        await ffExec("-i",rawAd,"-t",String(len),
+          "-filter_complex",`[0:v]${VF}[v];[0:a]volume=${effVol},${AF},apad[a]`,
+          "-map","[v]","-map","[a]",...ENC,mediaName);
+      }else{
+        await ffExec("-i",rawAd,...SILENCE,"-t",String(len),
+          "-filter_complex",`[0:v]${VF}[v];[1:a]${AF}[a]`,
+          "-map","[v]","-map","[a]",...ENC,mediaName);
+      }
+      await safeUnlink(rawAd);
+      return len;
+    }
+
+    // статичное изображение на чёрном полноэкранном кадре (прозрачность сохраняется)
+    const bn=await prepBanner(visual,ad,`${ci}_${ai}`);
+    step("подготовка рекламной вставки");
+    const VG=`[0:v]scale=1280:720:force_original_aspect_ratio=decrease,format=rgba[fg];color=c=black:s=1280x720:r=30,format=rgba[bg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=30,format=yuv420p[v]`;
+    if(audio){
+      const ae=(audio.name.split(".").pop()||"wav").toLowerCase();
+      const an=`adaudio_${ci}_${ai}.${ae}`;
+      await ffmpeg.writeFile(an,new Uint8Array(await audio.arrayBuffer()));
+      await ffExec("-loop","1","-i",bn,"-i",an,"-t",String(adLen),
+        "-filter_complex",`${VG};[1:a]volume=${effVol},${AF},apad[a]`,
+        "-map","[v]","-map","[a]",...ENC,mediaName);
+      await safeUnlink(an);
+    }else{
+      await ffExec("-loop","1","-i",bn,...SILENCE,"-t",String(adLen),
+        "-filter_complex",`${VG};[1:a]${AF}[a]`,
+        "-map","[v]","-map","[a]",...ENC,mediaName);
+    }
+    await safeUnlink(bn);
+    return adLen;
+  }
+
+  async function run(){
+    if(running)return;
+    if(!file){alert("Сначала выберите исходное видео.");return;}
+    running=true;
+    ffLogs=[];
+    step("запуск");
+    $("fflog").hidden=true;
+    $("fflog").textContent="";
+    updateStartBtn();
+    show("work");
+    $("workErr").hidden=true;
+    $("retry").hidden=true;
+    setProgress(0);
+    outputs=[];
+    try{
+      await ensure();
+      status("Загрузка исходного видео…");
+      step("загрузка исходного видео");
+      await putSource();
+      step("анализ исходного видео");
+      const srcInfo=await probe(SRC);
+      if(!(duration>0)&&srcInfo.duration>0)duration=srcInfo.duration;
+      const seg=Number($("segment").value);
+      if(!seg||seg<1)throw Error("Длительность фрагмента должна быть не меньше 1 секунды.");
+      const total=duration?Math.ceil(duration/seg):1;
+
+      for(let ci=0;ci<total;ci++){
+        if(!await fileExists(SRC))await putSource();
+        const start=ci*seg;
+        const clipLen=duration?Math.min(seg,duration-start):seg;
+        if(clipLen<=0)break;
+        status(`Обработка фрагмента ${ci+1} из ${total}…`);
+        setProgress(ci/total*100);
+
+        const raw=`raw_${ci}.mp4`;
+        await safeUnlink(raw);
+        step("нарезка фрагмента");
+        if(srcInfo.copySafe){
+          // без перекодирования: качество исходника сохраняется
+          await ffExec("-ss",String(start),"-i",SRC,"-t",String(clipLen),"-map","0:v:0","-map","0:a?","-c","copy",raw);
+        }else{
+          // кодеки нельзя положить в MP4 без перекодирования
+          await ffExec("-ss",String(start),"-i",SRC,"-t",String(clipLen),"-map","0:v:0","-map","0:a?",...ENC,raw);
+        }
+        if(!await fileExists(raw))throw Error(`Не удалось нарезать исходный фрагмент ${ci+1}.`);
+
+        const valid=ads
+          .filter(a=>a.enabled&&a.time>=0&&a.time<clipLen)
+          .sort((a,b)=>a.time-b.time)
+          .filter(a=>{
+            const idx=ads.indexOf(a);
+            return Boolean(adFiles[idx]?.visual);
+          });
+
+        const final=`clip_${String(ci+1).padStart(3,"0")}.mp4`;
+        await safeUnlink(final);
+
+        if(!valid.length){
+          await ffmpeg.rename(raw,final);
+          if(!await fileExists(final))throw Error(`Не удалось сохранить фрагмент ${ci+1}.`);
+          const data=await ffmpeg.readFile(final);
+          if(!data||!data.length)throw Error(`Пустой выходной файл для фрагмента ${ci+1}.`);
+          outputs.push({name:final,data:new Uint8Array(data).slice()});
+          await safeUnlink(raw);
+          await safeUnlink(final);
+          setProgress((ci+1)/total*100);
+          continue;
+        }
+
+        const normMain=`norm_${ci}.mp4`;
+        await safeUnlink(normMain);
+        await normalizeClip(raw,normMain,clipLen);
+        await safeUnlink(raw);
+        if(!await fileExists(normMain))throw Error(`Не удалось подготовить видеопоток фрагмента ${ci+1}.`);
+
+        const adLen=Number($("adDuration").value)||10;
+        const volume=(Number($("adVolume").value)||0)/100;
+        const mode=$("adMode").value;
+
+        let current=normMain;
+        let currentDur=clipLen;
+        let timeShift=0;
+        const tempFiles=[normMain];
+
+        for(let ai=0;ai<valid.length;ai++){
+          const ad=valid[ai];
+          const idx=ads.indexOf(ad);
+          const assets=adFiles[idx]||{};
+          const visual=assets.visual;
+          const audio=assets.audio;
+          if(!visual)continue;
+
+          const effectiveTime=Math.max(0,ad.time+timeShift);
+          if(effectiveTime>=currentDur)continue;
+
+          if(mode==="overlay"&&visual.type.startsWith("image/")){
+            const bn=await prepBanner(visual,ad,`ov_${ci}_${ai}`);
+            step("наложение баннера");
+            const ovDur=Math.min(adLen,Math.max(0.1,currentDur-effectiveTime));
+            const next=`ov_${ci}_${ai}.mp4`;
+            await safeUnlink(next);
+            await ffExec(
+              "-i",current,
+              "-loop","1","-i",bn,
+              "-filter_complex",
+              `[1:v]scale=480:-1:force_original_aspect_ratio=decrease,format=rgba[ov];[0:v][ov]overlay=(W-w)/2:H-h-40:enable='between(t,${effectiveTime},${effectiveTime+ovDur})'[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]`,
+              "-map","[v]","-map","[a]",
+              "-t",String(currentDur),
+              "-c:v","libx264","-preset","ultrafast","-crf","23",
+              "-c:a","aac","-b:a","128k",
+              next
+            );
+            await safeUnlink(bn);
+            if(await fileExists(next)){
+              tempFiles.push(next);
+              current=next;
+            }
+            continue;
+          }
+
+          const mediaName=`admedia_${ci}_${ai}.mp4`;
+          await safeUnlink(mediaName);
+          const adReal=await buildAdMedia(ad,visual,audio,adLen,volume,mediaName,ci,ai);
+          if(!await fileExists(mediaName))throw Error(`Не удалось подготовить рекламную вставку ${ai+1} во фрагменте ${ci+1}.`);
+          tempFiles.push(mediaName);
+
+          const headDur=Math.min(effectiveTime,currentDur);
+          const tailStart=effectiveTime;
+          const tailDur=Math.max(0,currentDur-tailStart);
+          const next=`assembled_${ci}_${ai}.mp4`;
+          await safeUnlink(next);
+
+          step("сборка фрагмента с рекламой");
+          if(headDur>0.05&&tailDur>0.05){
+            await ffExec(
+              "-i",current,"-i",mediaName,
+              "-filter_complex",
+              `[0:v]trim=0:${headDur},setpts=PTS-STARTPTS,fps=30,format=yuv420p[v0];[0:a]atrim=0:${headDur},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a0];[1:v]setpts=PTS-STARTPTS,fps=30,format=yuv420p[v1];[1:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a1];[0:v]trim=${tailStart}:${currentDur},setpts=PTS-STARTPTS,fps=30,format=yuv420p[v2];[0:a]atrim=${tailStart}:${currentDur},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a2];[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[outv][outa]`,
+              "-map","[outv]","-map","[outa]",
+              "-c:v","libx264","-preset","ultrafast","-crf","23",
+              "-c:a","aac","-b:a","128k",
+              next
+            );
+          }else if(headDur>0.05){
+            await ffExec(
+              "-i",current,"-i",mediaName,
+              "-filter_complex",
+              `[0:v]trim=0:${headDur},setpts=PTS-STARTPTS,fps=30,format=yuv420p[v0];[0:a]atrim=0:${headDur},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a0];[1:v]setpts=PTS-STARTPTS,fps=30,format=yuv420p[v1];[1:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]`,
+              "-map","[outv]","-map","[outa]",
+              "-c:v","libx264","-preset","ultrafast","-crf","23",
+              "-c:a","aac","-b:a","128k",
+              next
+            );
+          }else{
+            await ffExec(
+              "-i",mediaName,"-i",current,
+              "-filter_complex",
+              `[0:v]setpts=PTS-STARTPTS,fps=30,format=yuv420p[v0];[0:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a0];[1:v]setpts=PTS-STARTPTS,fps=30,format=yuv420p[v1];[1:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]`,
+              "-map","[outv]","-map","[a1]",
+              "-c:v","libx264","-preset","ultrafast","-crf","23",
+              "-c:a","aac","-b:a","128k",
+              next
+            );
+          }
+
+          if(!await fileExists(next))throw Error(`Не удалось склеить видео с баннером ${ai+1} во фрагменте ${ci+1}.`);
+          tempFiles.push(next);
+          current=next;
+          currentDur+=adReal;
+          timeShift+=adReal;
+        }
+
+        await ffmpeg.rename(current,final);
+        if(!await fileExists(final))throw Error(`Не удалось сформировать финальный файл фрагмента ${ci+1}.`);
+        const data=await ffmpeg.readFile(final);
+        if(!data||!data.length)throw Error(`Пустой выходной файл для фрагмента ${ci+1}.`);
+        outputs.push({name:final,data:new Uint8Array(data).slice()});
+        for(const t of tempFiles)await safeUnlink(t);
+        await safeUnlink(final);
+        setProgress((ci+1)/total*100);
+      }
+
+      await safeUnlink("source.mp4");
+      if(!outputs.length)throw Error("Не удалось создать фрагменты.");
+      $("doneText").textContent=`Готово! Создано фрагментов: ${outputs.length}.`;
+      renderResults();
+      show("done");
+    }catch(e){
+      $("workErr").textContent=explainError(e);
+      $("workErr").hidden=false;
+      renderLogOnError();
+      $("retry").hidden=false;
+      status("Ошибка обработки");
+      show("work");
+    }finally{
+      running=false;
+      updateStartBtn();
+    }
+  }
+
+  function renderResults(){
+    const host=$("clips");
+    host.innerHTML="";
+    outputs.forEach(o=>{
+      const d=document.createElement("div");
+      d.className="clip";
+      d.innerHTML=`<strong>${o.name}</strong> <span class="small">${fmtSize(o.data.length)}</span><br><button>Скачать</button>`;
+      d.querySelector("button").onclick=()=>download(o.name,o.data);
+      host.appendChild(d);
+    });
+  }
+
+  function saveBlob(blob,name){
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=name;
+    a.style.display="none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(()=>{
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    },60000);
+  }
+
+  function download(name,data){
+    const copy=new Uint8Array(data).slice().buffer;
+    const blob=new Blob([copy],{type:"video/mp4"});
+    saveBlob(blob,name);
+  }
+
+  $("downloadZip").onclick=async()=>{
+    const zip=new JSZip();
+    outputs.forEach(o=>zip.file(o.name,new Uint8Array(o.data).slice()));
+    const blob=await zip.generateAsync({type:"blob"});
+    saveBlob(blob,"clips.zip");
+  };
+
+  $("start").onclick=run;
+})();
+</script>
+</body>
+</html>
