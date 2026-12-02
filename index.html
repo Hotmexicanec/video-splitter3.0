@@ -109,7 +109,7 @@
 <body>
 <main>
   <h1>Видеонарезка с рекламой</h1>
-  <p class="small">Версия 5 · FFmpeg 0.12</p>
+  <p class="small">Версия 6 · формат 9:16 · FFmpeg 0.12</p>
   <p class="sub">Нарезка видео на фрагменты и рекламные вставки прямо в браузере.</p>
   <section class="panel" id="pick">
     <label class="drop" id="drop"><strong>Выбрать исходное видео</strong>Форматы: MP4, MOV, MKV, WebM, AVI и другие<input type="file" id="file" accept="video/*,.mkv,.mov,.mp4,.m4v,.webm,.avi,.ts"></label>
@@ -122,6 +122,7 @@
       <label>Длительность фрагмента (сек.)<input id="segment" type="number" min="1" value="120"></label>
       <label>Длительность рекламной вставки (сек.)<input id="adDuration" type="number" min="1" value="10"></label>
       <label>Громкость рекламного видео (%)<input id="adVolume" type="number" min="0" max="200" value="100"></label>
+      <label>Как вписать в 9:16<select id="fitMode"><option value="blur">Размытый фон по краям</option><option value="crop">Обрезать по центру</option><option value="pad">Чёрные поля</option></select></label>
       <label>Режим вставки<select id="adMode"><option value="full">Полноэкранная рекламная пауза</option><option value="overlay">Баннер поверх основного видео</option></select></label>
     </div>
     <div class="inline"><label><input id="muteAds" type="checkbox"> Отключить звук рекламы</label></div>
@@ -150,7 +151,7 @@
     <button id="downloadZip">Скачать все фрагменты (ZIP)</button>
     <button class="ghost" id="again">Новое видео</button>
   </section>
-  <p class="note">Рекламные вставки требуют перекодирования, поэтому обработка может занять много времени и памяти. Исходный файл не изменяется. На телефонах большие видео могут не обработаться из-за ограничений браузера.</p>
+  <p class="note">Все фрагменты выводятся вертикально, 9:16 (720×1280), как для TikTok. Это требует перекодирования, поэтому обработка может занять много времени и памяти. Исходный файл не изменяется. На телефонах большие видео могут не обработаться из-за ограничений браузера.</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
@@ -442,7 +443,14 @@
     return task;
   }
 
-  const VF="scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p";
+  const OW=720, OH=1280; // вертикальный формат 9:16
+  function vg(){
+    const m=$("fitMode").value;
+    const tail="setsar=1,fps=30,format=yuv420p";
+    if(m==="crop")return `[0:v]scale=${OW}:${OH}:force_original_aspect_ratio=increase,crop=${OW}:${OH},${tail}[v]`;
+    if(m==="pad")return `[0:v]scale=${OW}:${OH}:force_original_aspect_ratio=decrease,pad=${OW}:${OH}:(ow-iw)/2:(oh-ih)/2,${tail}[v]`;
+    return `[0:v]split=2[s1][s2];[s1]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=6:1,scale=${OW}:${OH}[bg];[s2]scale=${OW}:${OH}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,${tail}[v]`;
+  }
   const AF="aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo";
   const ENC=["-c:v","libx264","-preset","ultrafast","-crf","23","-c:a","aac","-b:a","128k"];
   const SILENCE=["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100"];
@@ -462,17 +470,18 @@
     };
   }
 
-  async function normalizeClip(inFile,outFile,targetDur){
-    step("подготовка основного видео");
-    const info=await probe(inFile);
+  // Нарезает фрагмент (start, targetDur) прямо из источника и приводит к 9:16 со звуком.
+  async function normalizeClip(inFile,outFile,targetDur,info,start){
+    step("подготовка видео 9:16");
+    info=info||await probe(inFile);
+    const seek=start>0?["-ss",String(start)]:[];
     if(info.hasAudio){
-      // звук оригинала сохраняется как есть (apad только дополняет тишиной до конца)
-      await ffExec("-i",inFile,"-t",String(targetDur),
-        "-filter_complex",`[0:v]${VF}[v];[0:a]${AF},apad[a]`,
+      await ffExec(...seek,"-i",inFile,"-t",String(targetDur),
+        "-filter_complex",`${vg()};[0:a]${AF},apad[a]`,
         "-map","[v]","-map","[a]",...ENC,outFile);
     }else{
-      await ffExec("-i",inFile,...SILENCE,"-t",String(targetDur),
-        "-filter_complex",`[0:v]${VF}[v];[1:a]${AF}[a]`,
+      await ffExec(...seek,"-i",inFile,...SILENCE,"-t",String(targetDur),
+        "-filter_complex",`${vg()};[1:a]${AF}[a]`,
         "-map","[v]","-map","[a]",...ENC,outFile);
     }
   }
@@ -504,11 +513,11 @@
       const len=info.duration>0?Math.min(adLen,info.duration):adLen;
       if(info.hasAudio){
         await ffExec("-i",rawAd,"-t",String(len),
-          "-filter_complex",`[0:v]${VF}[v];[0:a]volume=${effVol},${AF},apad[a]`,
+          "-filter_complex",`${vg()};[0:a]volume=${effVol},${AF},apad[a]`,
           "-map","[v]","-map","[a]",...ENC,mediaName);
       }else{
         await ffExec("-i",rawAd,...SILENCE,"-t",String(len),
-          "-filter_complex",`[0:v]${VF}[v];[1:a]${AF}[a]`,
+          "-filter_complex",`${vg()};[1:a]${AF}[a]`,
           "-map","[v]","-map","[a]",...ENC,mediaName);
       }
       await safeUnlink(rawAd);
@@ -518,7 +527,7 @@
     // статичное изображение на чёрном полноэкранном кадре (прозрачность сохраняется)
     const bn=await prepBanner(visual,ad,`${ci}_${ai}`);
     step("подготовка рекламной вставки");
-    const VG=`[0:v]scale=1280:720:force_original_aspect_ratio=decrease,format=rgba[fg];color=c=black:s=1280x720:r=30,format=rgba[bg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=30,format=yuv420p[v]`;
+    const VG=`[0:v]scale=${OW}:${OH}:force_original_aspect_ratio=decrease,format=rgba[fg];color=c=black:s=${OW}x${OH}:r=30,format=rgba[bg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=30,format=yuv420p[v]`;
     if(audio){
       const ae=(audio.name.split(".").pop()||"wav").toLowerCase();
       const an=`adaudio_${ci}_${ai}.${ae}`;
@@ -570,17 +579,6 @@
         status(`Обработка фрагмента ${ci+1} из ${total}…`);
         setProgress(ci/total*100);
 
-        const raw=`raw_${ci}.mp4`;
-        await safeUnlink(raw);
-        step("нарезка фрагмента");
-        if(srcInfo.copySafe){
-          // без перекодирования: качество исходника сохраняется
-          await ffExec("-ss",String(start),"-i",SRC,"-t",String(clipLen),"-map","0:v:0","-map","0:a?","-c","copy",raw);
-        }else{
-          // кодеки нельзя положить в MP4 без перекодирования
-          await ffExec("-ss",String(start),"-i",SRC,"-t",String(clipLen),"-map","0:v:0","-map","0:a?",...ENC,raw);
-        }
-        if(!await fileExists(raw))throw Error(`Не удалось нарезать исходный фрагмент ${ci+1}.`);
 
         const valid=ads
           .filter(a=>a.enabled&&a.time>=0&&a.time<clipLen)
@@ -594,12 +592,11 @@
         await safeUnlink(final);
 
         if(!valid.length){
-          await ffmpeg.rename(raw,final);
+          await normalizeClip(SRC,final,clipLen,srcInfo,start);
           if(!await fileExists(final))throw Error(`Не удалось сохранить фрагмент ${ci+1}.`);
           const data=await ffmpeg.readFile(final);
           if(!data||!data.length)throw Error(`Пустой выходной файл для фрагмента ${ci+1}.`);
           outputs.push({name:final,data:new Uint8Array(data).slice()});
-          await safeUnlink(raw);
           await safeUnlink(final);
           setProgress((ci+1)/total*100);
           continue;
@@ -607,8 +604,7 @@
 
         const normMain=`norm_${ci}.mp4`;
         await safeUnlink(normMain);
-        await normalizeClip(raw,normMain,clipLen);
-        await safeUnlink(raw);
+        await normalizeClip(SRC,normMain,clipLen,srcInfo,start);
         if(!await fileExists(normMain))throw Error(`Не удалось подготовить видеопоток фрагмента ${ci+1}.`);
 
         const adLen=Number($("adDuration").value)||10;
@@ -641,7 +637,7 @@
               "-i",current,
               "-loop","1","-i",bn,
               "-filter_complex",
-              `[1:v]scale=480:-1:force_original_aspect_ratio=decrease,format=rgba[ov];[0:v][ov]overlay=(W-w)/2:H-h-40:enable='between(t,${effectiveTime},${effectiveTime+ovDur})'[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]`,
+              `[1:v]scale=${Math.round(OW*0.8)}:-1:force_original_aspect_ratio=decrease,format=rgba[ov];[0:v][ov]overlay=(W-w)/2:H-h-120:enable='between(t,${effectiveTime},${effectiveTime+ovDur})'[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]`,
               "-map","[v]","-map","[a]",
               "-t",String(currentDur),
               "-c:v","libx264","-preset","ultrafast","-crf","23",
